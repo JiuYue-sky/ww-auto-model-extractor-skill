@@ -115,7 +115,7 @@ def sha256_file(path: Path) -> str:
 def _download_file(url: str, dest: Path, timeout_s: int = 120) -> Path:
     _validate_https_url(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "ww-auto-model-extractor/0.1.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ww-auto-model-extractor/0.2.0"})
     tmp = dest.with_suffix(dest.suffix + ".part")
     with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
         shutil.copyfileobj(resp, out, length=1024 * 256)
@@ -125,7 +125,7 @@ def _download_file(url: str, dest: Path, timeout_s: int = 120) -> Path:
 
 def _fetch_text(url: str, timeout_s: int = 30) -> str:
     _validate_https_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "ww-auto-model-extractor/0.1.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "ww-auto-model-extractor/0.2.0"})
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         raw = resp.read(_MAX_TEXT_RESPONSE_BYTES + 1)
         if len(raw) > _MAX_TEXT_RESPONSE_BYTES:

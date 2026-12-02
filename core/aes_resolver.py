@@ -470,6 +470,7 @@ def resolve_and_verify_aes_keys(
     *,
     extra_keys_file: Optional[str | Path] = None,
     ignore_fmodel_keys: bool = False,
+    cleanup_transient: bool = False,
 ) -> Dict[str, Any]:
     """Mount paks using existing local FModel / local key files or host-provided path; never fetches remote keys."""
     ww = env_report["wuthering_waves"]
@@ -557,7 +558,11 @@ def resolve_and_verify_aes_keys(
         except Exception:
             pass
 
-    probe1 = _probe_paks(exe, native_dir, game_dir, local_key_files, include_saved=True, with_characters=True)
+    try:
+        probe1 = _probe_paks(exe, native_dir, game_dir, local_key_files, include_saved=True, with_characters=True)
+    finally:
+        if cleanup_transient and temp_normalized_json and temp_normalized_json.is_file():
+            temp_normalized_json.unlink(missing_ok=True)
     if not probe1.get("ok"):
         if temp_normalized_json and temp_normalized_json.is_file():
             temp_normalized_json.unlink(missing_ok=True)

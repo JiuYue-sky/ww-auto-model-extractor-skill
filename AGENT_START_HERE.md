@@ -1,7 +1,7 @@
 # AGENT_START_HERE — [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与交接管线操作规程 (SOP)
 
 > **适用对象**：任意具备终端执行与文件读写能力的 AI Agent（Antigravity、Claude Code、Cursor、Windsurf、Codex、本地开源 Agent 等）。
-> **项目名称**：`ww-auto-model-extractor-skill` (`v0.1.2` · 独立包体 / 标准 Skill 双形态)
+> **项目名称**：`ww-auto-model-extractor-skill` (`v0.2.0` · 独立包体 / 标准 Skill 双形态)
 > **非官方与范围声明**：本项目为**非官方第三方技术研究工具**（与广州库洛科技有限公司 Kuro Games 无任何官方关联），专注于本机合法《鸣潮》正式服已实装角色的**贴图三级审计、Blender 风格化卡渲与动作表情展示、多门禁确定性核验及标准化 UE 交接包生成**。**不要求宿主机安装 Unreal Engine**，**本插件本身不提供也不代为联网搜索密钥**（未准备时可先关闭本插件另开会话执行或手动寻找；检索到本机已有本地配置时自动关联直接使用）。
 
 ---
@@ -78,7 +78,7 @@ python orchestrator.py --step 2
 ```
 
 - 自动调用 Blender 内置 Python（`OpenImageIO` + `numpy`，宿主机零 `pip install`）。
-- 一级 `MI_*.json` 绑定 → 二级后缀词典 → 三级像素统计校验；自动拆分四通道 `_N` 为 `_N_Normal`（BC5）+ `_MR`（BC7），审计 `_SDF` 镜像相关性与 `_D` Alpha 语义。
+- 一级 `MI_*.json` 绑定（含 `HairUVMap` / `HairRamp` / `CommonNoiseMap` / `RegionIDTex` / `MatCapTex`）→ 二级后缀词典 → 三级非预乘像素统计校验（`oiio:UnassociatedAlpha=1`）；自动无损拆分四通道 `_N` 为 `_N_Normal`（BC5）+ `_MR`（BC7），审计面部 `_SDF` 镜像相关性与 `_D` Alpha 语义，并将仅 Alpha 全 0 的有效遮罩/LUT 贴图与真正空白贴图分开归类（`alpha_only_zero_textures` vs `all_zero_textures`）并标定 `CHANNEL_PACKED`。
 
 ---
 

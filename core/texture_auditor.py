@@ -52,17 +52,27 @@ def _win_long(path: str) -> str:
 def load_rgba_u8(path: str):
     path = _win_long(path)
     if HAS_OIIO:
-        inp = oiio.ImageInput.open(path)
-        if inp is None:
-            raise RuntimeError(f"OIIO failed to open {path}: {oiio.geterror()}")
-        spec = inp.spec()
         is_hdr = path.lower().endswith(".hdr") or path.lower().endswith(".exr")
         if is_hdr:
+            inp = oiio.ImageInput.open(path)
+            if inp is None:
+                raise RuntimeError(f"OIIO failed to open {path}: {oiio.geterror()}")
+            spec = inp.spec()
             arr = inp.read_image("float")
             inp.close()
             if arr is None:
                 raise RuntimeError("OIIO read_image(float) returned None")
             return arr, spec.width, spec.height, spec.nchannels, str(spec.format), True
+        # CRITICAL (Issue #1): Request raw straight/unassociated alpha from OpenImageIO!
+        # Without oiio:UnassociatedAlpha=1, OIIO premultiplies RGB by Alpha on PNG read,
+        # zeroing out valid RGB data whenever Alpha=0 (Ramp LUT / TypeMask / HairUVMap / SDF)
+        # and corrupting packed Normal/Metallic channels with Roughness in Alpha!
+        cfg = oiio.ImageSpec()
+        cfg["oiio:UnassociatedAlpha"] = 1
+        inp = oiio.ImageInput.open(path, cfg)
+        if inp is None:
+            raise RuntimeError(f"OIIO failed to open {path}: {oiio.geterror()}")
+        spec = inp.spec()
         arr = inp.read_image("uint8")
         inp.close()
         if arr is None:
@@ -94,6 +104,7 @@ def save_png_u8(path: str, arr: np.ndarray):
         if out is None:
             raise RuntimeError(f"OIIO create failed for {out_p}")
         spec = oiio.ImageSpec(w, h, c, oiio.UINT8)
+        spec["oiio:UnassociatedAlpha"] = 1
         out.open(out_p, spec)
         out.write_image(arr)
         out.close()
@@ -148,15 +159,12 @@ def main():
                 continue
 
             ch_stats = []
-            all_zero = True
             for c in range(nch):
                 ch = arr[:, :, c]
                 cmin, cmax = int(ch.min()), int(ch.max())
                 cmean, cstd = float(ch.mean()), float(ch.std())
                 nz = ch[ch > 0]
                 nz_mean = float(nz.mean()) if nz.size > 0 else 0.0
-                if cmax > 0:
-                    all_zero = False
                 ch_stats.append({
                     "channel": c,
                     "min": cmin,
@@ -166,11 +174,39 @@ def main():
                     "nz_mean": round(nz_mean, 2),
                     "nz_pct": round(float(nz.size) / float(ch.size) * 100.0, 2) if ch.size else 0.0,
                 })
+
+            rgb_nch = min(3, nch)
+            rgb_slice = arr[:, :, :rgb_nch]
+            rgb_max = int(rgb_slice.max()) if rgb_slice.size else 0
+            rgb_nz_pct = round(float((rgb_slice.max(axis=2) > 0).mean() * 100.0), 2) if rgb_slice.size else 0.0
+            rgb_all_zero = (rgb_max == 0)
+            alpha_all_zero = bool(nch >= 4 and int(arr[:, :, 3].max()) == 0)
+            alpha_only_zero = bool(alpha_all_zero and not rgb_all_zero)
+            all_zero = bool(rgb_all_zero and (nch < 4 or alpha_all_zero))
+
+            if all_zero:
+                zero_cls = "rgb_and_alpha_zero"
+            elif alpha_only_zero:
+                zero_cls = "alpha_only_zero"
+            elif rgb_all_zero:
+                zero_cls = "rgb_zero_alpha_nonzero"
+            else:
+                zero_cls = "valid"
+
             rec["channel_stats"] = ch_stats
+            rec["rgb_nz_pct"] = rgb_nz_pct
+            rec["rgb_all_zero"] = rgb_all_zero
+            rec["alpha_all_zero"] = alpha_all_zero
+            rec["alpha_only_zero"] = alpha_only_zero
+            rec["zero_classification"] = zero_cls
             rec["all_zero"] = all_zero
 
             if all_zero:
-                rec["warnings"].append(f"All-zero/blank decoded texture ({w}x{h}); check game asset or UE format.")
+                rec["warnings"].append(f"All-zero/blank decoded texture ({w}x{h}, RGB+A=0); check game asset or UE format.")
+            elif rgb_all_zero:
+                rec["warnings"].append(f"RGB channels are all-zero ({w}x{h}) while Alpha is non-zero; inspect channel layout.")
+            elif alpha_only_zero and is_hair_mat and slot == "base_color":
+                rec["warnings"].append(f"Alpha channel is all-zero on masked base_color ({w}x{h}, RGB non-zero {rgb_nz_pct}%); guarded as CHANNEL_PACKED.")
 
             # Tier 3 semantic pixel checks
             # A. Ramp / Skin aspect ratio check
@@ -523,6 +559,22 @@ def audit_and_process_textures(
     sdf_audited_count = 0
     repaired_count = 0
     all_zero_textures: List[str] = []
+    alpha_only_zero_textures: List[str] = []
+    _CHANNEL_PACKED_SLOTS = {
+        "base_color",
+        "normal_packed",
+        "skin_ramp",
+        "id_mask",
+        "ftm_mask",
+        "hair_mask",
+        "hair_flow",
+        "hair_ramp",
+        "sdf",
+        "noise_mask",
+        "fur_mask",
+        "pbr_mask",
+        "lightmap",
+    }
 
     for disk_path, meta in tex_meta_by_path.items():
         pix = pixel_by_path.get(disk_path, {})
@@ -552,11 +604,12 @@ def audit_and_process_textures(
         elif merged["slot"] == "sdf":
             sdf_audited_count += 1
 
+        use_channel_packed = (merged["slot"] in _CHANNEL_PACKED_SLOTS) or bool(pix.get("alpha_only_zero"))
         merged["final_ue_settings"] = {
             "srgb": bool(final_srgb),
             "compression": final_ue_compression,
             "blender_colorspace": "sRGB" if final_srgb else "Non-Color",
-            "blender_alpha_mode": "CHANNEL_PACKED" if merged["slot"] == "base_color" else "STRAIGHT",
+            "blender_alpha_mode": "CHANNEL_PACKED" if use_channel_packed else "STRAIGHT",
         }
 
         if not pix.get("decode_ok"):
@@ -564,6 +617,8 @@ def audit_and_process_textures(
         if pix.get("all_zero"):
             all_zero_textures.append(merged["name"])
             gate_warnings.append(f"Texture {merged['name']} decoded as all-zero pixels ({pix.get('width')}x{pix.get('height')}).")
+        elif pix.get("alpha_only_zero"):
+            alpha_only_zero_textures.append(merged["name"])
         if pix.get("repairs"):
             repaired_count += len(pix["repairs"])
         for w in pix.get("warnings", []):
@@ -583,6 +638,7 @@ def audit_and_process_textures(
             "sdf_maps_audited": sdf_audited_count,
             "repairs_applied": repaired_count,
             "all_zero_textures": all_zero_textures,
+            "alpha_only_zero_textures": alpha_only_zero_textures,
         },
         "verify_gate_3": {
             "passed": len(gate_failures) == 0,

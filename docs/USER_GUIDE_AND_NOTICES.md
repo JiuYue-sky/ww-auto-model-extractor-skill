@@ -1,4 +1,4 @@
-# [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与交接管线 — 使用指南与注意事项 (`v0.1.2`)
+# [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与交接管线 — 使用指南与注意事项 (`v0.2.0`)
 
 > 本文档同时适用于两个**底层同源、在 GitHub 分开独立发布**的非官方开源项目：
 > - **通用包体 / 标准 Skill 版**（`ww-auto-model-extractor-skill`）— **仅发布于 GitHub 独立仓库**
@@ -31,7 +31,7 @@
 ## 二、双版本安装与快速使用方式（请勿混装）
 
 ### 方式 A / B：通用包体 / 标准 `Skill` 版（`ww-auto-model-extractor-skill`）
-1. 从 GitHub Releases 下载并解压 `ww-auto-model-extractor-skill-v0.1.2.zip`，可放入 Agent 客户端的 `skills/` 目录自动唤醒，或直接在终端运行：
+1. 从 GitHub Releases 下载并解压 `ww-auto-model-extractor-skill-v0.2.0.zip`，可放入 Agent 客户端的 `skills/` 目录自动唤醒，或直接在终端运行：
 
 ```bash
 # 0. 包体合规自检 + 宿主机环境与本地 FModel 关联门禁（强制第一步）

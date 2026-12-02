@@ -271,10 +271,22 @@ class TestAesLocalOnlyAndWatchdog(unittest.TestCase):
 
                 bad_usable_key = td_p / "stale_keys.json"
                 bad_usable_key.write_text(json.dumps(valid_payload), encoding="utf-8")
-                r_invalid = resolve_and_verify_aes_keys(fake_env, td_p, extra_keys_file=bad_usable_key, ignore_fmodel_keys=True)
+                r_invalid = resolve_and_verify_aes_keys(fake_env, td_p, extra_keys_file=bad_usable_key, ignore_fmodel_keys=True, cleanup_transient=True)
                 self.assertEqual(r_invalid["status"], "FAIL")
                 self.assertEqual(r_invalid["code"], "HOST_KEYS_INVALID")
                 self.assertIn("密钥本身存在问题，请使用正确可用的密钥", r_invalid["host_notice"])
+
+                # Verify cleanup_transient removes _transient_session_keys.json even on PASS with .txt key!
+                ar._probe_paks = lambda *a, **kw: {
+                    "ok": True,
+                    "aes": {"status": "FULL", "mounted_paks": 10, "total_paks": 10, "missing_guids": []},
+                    "characters": [{"ModelId": "R2T1JinxiMd10011"}],
+                }
+                good_txt = td_p / "single_ok.txt"
+                good_txt.write_text("0x" + "1A" * 32 + "\n", encoding="utf-8")
+                r_clean = resolve_and_verify_aes_keys(fake_env, td_p, extra_keys_file=good_txt, ignore_fmodel_keys=True, cleanup_transient=True)
+                self.assertEqual(r_clean["status"], "PASS")
+                self.assertFalse((td_p / "_transient_session_keys.json").exists())
             finally:
                 ar._probe_paks = orig_probe
 
@@ -409,6 +421,140 @@ save("T_Test_Skin.png", np.zeros((16, 128, 4), dtype=np.uint8))
             self.assertTrue(Path(by_name["T_TestBody_N"]["pixel_audit"]["derived_files"]["split_mr_bc7"]).is_file())
             self.assertEqual(by_name["T_TestFace_SDF"]["pixel_audit"]["sdf_audit"]["strategy"], "KEEP_SINGLE_CHANNEL_MIRROR_UV")
             self.assertIn("T_Test_Skin", audit_doc["summary"]["all_zero_textures"])
+
+    def test_alpha_only_zero_mask_textures_and_unpremultiplied_n_split_issue1(self):
+        """Regression for Issue #1: straight-RGB alpha=0 LUT/mask textures must NOT be flagged all_zero,
+        and OpenImageIO must read unassociated alpha so packed _N / _SDF / _HM RGB is never premultiplied."""
+        bl = detect_blender(project_root=ROOT)
+        if not bl.get("found"):
+            self.skipTest("Blender embedded Python not available on test runner")
+
+        emb_py = bl["embedded_python"]
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            gen_code = f"""
+import numpy as np, OpenImageIO as oiio
+from pathlib import Path
+out = Path({str(td_p)!r})
+def save_unassoc(name, arr):
+    h, w, c = arr.shape
+    o = oiio.ImageOutput.create(str(out / name))
+    spec = oiio.ImageSpec(w, h, c, oiio.UINT8)
+    spec["oiio:UnassociatedAlpha"] = 1
+    o.open(str(out / name), spec)
+    o.write_image(np.ascontiguousarray(arr, dtype=np.uint8))
+    o.close()
+
+# 1. Valid 512x25 Ramp LUT with RGB non-zero and Alpha=0 everywhere
+ramp = np.zeros((25, 128, 4), dtype=np.uint8)
+ramp[:, :, 0] = 240
+ramp[:, :, 1] = 120
+ramp[:, :, 2] = 110
+ramp[:, :, 3] = 0
+save_unassoc("T_TestChar_Skin.png", ramp)
+
+# 2. Valid TypeMask (_FTM) with RGB non-zero and Alpha=0
+ftm = np.zeros((64, 64, 4), dtype=np.uint8)
+ftm[:, :, 0] = 250
+ftm[:, :, 1] = 128
+ftm[:, :, 2] = 125
+ftm[:, :, 3] = 0
+save_unassoc("T_TestCharHair_FTM.png", ftm)
+
+# 3. Valid HairUVMap (_HN) with RGB non-zero and Alpha=0
+hn = np.zeros((64, 64, 4), dtype=np.uint8)
+hn[:, :, 0] = 75
+hn[:, :, 1] = 120
+hn[:, :, 2] = 255
+hn[:, :, 3] = 0
+save_unassoc("T_TestCharHair_HN.png", hn)
+
+# 4. Valid Sparkle CommonNoiseMap (T_Sparkle_SDF) with RGB non-zero and Alpha=0
+sp = np.zeros((64, 64, 4), dtype=np.uint8)
+sp[:32, :32, 0] = 210
+sp[:32, :32, 1] = 160
+sp[:, :, 3] = 0
+save_unassoc("T_Sparkle_SDF.png", sp)
+
+# 5. Low-roughness packed _N (R=128, G=128, B=200 metallic, A=2 very low roughness!)
+# Without oiio:UnassociatedAlpha=1, OIIO premultiplies R,G,B by 2/255 (~1) corrupting normals & metallic!
+low_r_n = np.zeros((64, 64, 4), dtype=np.uint8)
+low_r_n[:, :, 0] = 128
+low_r_n[:, :, 1] = 128
+low_r_n[:, :, 2] = 200
+low_r_n[:, :, 3] = 2
+save_unassoc("T_TestMetal_N.png", low_r_n)
+
+# 6. Truly blank RGBA texture (RGB+A literally 0) — MUST still be flagged all_zero!
+save_unassoc("T_TrulyBlank_D.png", np.zeros((32, 32, 4), dtype=np.uint8))
+"""
+            rgen = run_watched([emb_py, "-c", gen_code], hard_timeout_s=30, io_idle_timeout_s=20, max_retries=1)
+            self.assertTrue(rgen.ok, rgen.stderr)
+
+            mi_path = td_p / "MI_TestCharHair.json"
+            mi_path.write_text(
+                json.dumps(
+                    {
+                        "BlendMode": 0,
+                        "Switches": {"UseRampColor": True, "UseTypeMask": True, "UseSparkle": True},
+                        "Textures": {
+                            "Ramp": {"ObjectName": "Texture2D'T_TestChar_Skin'", "ObjectPath": "T_TestChar_Skin.0"},
+                            "TypeMask": {"ObjectName": "Texture2D'T_TestCharHair_FTM'", "ObjectPath": "T_TestCharHair_FTM.0"},
+                            "HairUVMap": {"ObjectName": "Texture2D'T_TestCharHair_HN'", "ObjectPath": "T_TestCharHair_HN.0"},
+                            "CommonNoiseMap": {"ObjectName": "Texture2D'T_Sparkle_SDF'", "ObjectPath": "T_Sparkle_SDF.0"},
+                            "Normal_Roughness_Metallic": {"ObjectName": "Texture2D'T_TestMetal_N'", "ObjectPath": "T_TestMetal_N.0"},
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            idx_path = td_p / "extraction_index.json"
+            idx_path.write_text(
+                json.dumps(
+                    {
+                        "materials": [str(mi_path)],
+                        "textures": [
+                            {"disk_path": str(td_p / "T_TestChar_Skin.png")},
+                            {"disk_path": str(td_p / "T_TestCharHair_FTM.png")},
+                            {"disk_path": str(td_p / "T_TestCharHair_HN.png")},
+                            {"disk_path": str(td_p / "T_Sparkle_SDF.png")},
+                            {"disk_path": str(td_p / "T_TestMetal_N.png")},
+                            {"disk_path": str(td_p / "T_TrulyBlank_D.png")},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            res = audit_and_process_textures(idx_path, td_p / "audit", blender_info=bl)
+            self.assertEqual(res["status"], "PASS")
+            audit_doc = json.loads(Path(res["audit_report_path"]).read_text(encoding="utf-8"))
+            by_name = {t["name"]: t for t in audit_doc["textures"]}
+
+            # Only T_TrulyBlank_D may appear in all_zero_textures!
+            self.assertEqual(audit_doc["summary"]["all_zero_textures"], ["T_TrulyBlank_D"])
+            self.assertEqual(by_name["T_TrulyBlank_D"]["pixel_audit"]["zero_classification"], "rgb_and_alpha_zero")
+
+            # All 4 valid alpha=0 textures must be classified alpha_only_zero with intact RGB & CHANNEL_PACKED!
+            for valid_nm in ("T_TestChar_Skin", "T_TestCharHair_FTM", "T_TestCharHair_HN", "T_Sparkle_SDF"):
+                self.assertIn(valid_nm, audit_doc["summary"]["alpha_only_zero_textures"])
+                pa = by_name[valid_nm]["pixel_audit"]
+                self.assertFalse(pa["all_zero"])
+                self.assertTrue(pa["alpha_only_zero"])
+                self.assertEqual(pa["zero_classification"], "alpha_only_zero")
+                self.assertGreater(pa["rgb_nz_pct"], 20.0)
+                self.assertEqual(by_name[valid_nm]["final_ue_settings"]["blender_alpha_mode"], "CHANNEL_PACKED")
+
+            # CommonNoiseMap -> T_Sparkle_SDF must be noise_mask (not misclassified as Face sdf!)
+            self.assertEqual(by_name["T_Sparkle_SDF"]["slot"], "noise_mask")
+            self.assertEqual(audit_doc["summary"]["sdf_maps_audited"], 0)
+
+            # Low-roughness _N must preserve unpremultiplied R=128, G=128, B=200 (not crushed to ~1)!
+            n_stats = by_name["T_TestMetal_N"]["pixel_audit"]["channel_stats"]
+            self.assertAlmostEqual(n_stats[0]["mean"], 128.0, delta=1.0)
+            self.assertAlmostEqual(n_stats[1]["mean"], 128.0, delta=1.0)
+            self.assertAlmostEqual(n_stats[2]["mean"], 200.0, delta=1.0)
+            self.assertAlmostEqual(n_stats[3]["mean"], 2.0, delta=1.0)
 
     def test_ue_handoff_reference_script_valid_ast(self):
         code = _generate_ue_handoff_reference_script()

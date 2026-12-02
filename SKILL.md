@@ -1,10 +1,10 @@
 ---
 name: ww-auto-model-extractor
 description: 【非官方】《鸣潮》（Wuthering Waves）正式服已实装角色风格化贴图审计、隔离 Blender 沙盒卡渲与动作表情展示及标准化 UE 交接包自动化管线（无需安装 Unreal Engine）。
-version: 0.1.2
+version: 0.2.0
 ---
 
-# [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与 UE 交接管线（`v0.1.2`）
+# [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与 UE 交接管线（`v0.2.0`）
 
 > **[!WARNING] 非官方项目与合规红线**
 > 本项目为非官方第三方技术研究管线，与**广州库洛科技有限公司（Kuro Games）**无任何官方关联或背书。仅限面向本机正版正式服已实装自机角色进行个人离线渲染与骨骼动画技术研究；**严禁用于测试服（Beta）拆包泄密、商业用途或私人买卖交易**。本插件本身不提供、也不联网搜索密钥（未准备密钥时可先关闭本插件另开会话执行或手动寻找）。

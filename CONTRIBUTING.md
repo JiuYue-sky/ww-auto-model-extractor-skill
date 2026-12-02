@@ -26,3 +26,11 @@ python tests/test_pipeline_suite.py
 3. **所有文档相对链接必须真实可达**（`--self-audit` 会自动拦截死链与合规词缺失）。
 4. **Commit 信息规范**：遵循 [Conventional Commits](https://www.conventionalcommits.org/)（如 `feat:`、`fix:`、`docs:`、`test:`、`chore:`）。
 5. 所有原创贡献代码均按本仓库 MIT License（仅适用于原创源代码，详见 [`NOTICE.md`](NOTICE.md) 与 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)）开源。
+
+## 4. 社区贡献者与致谢名单（Contributors & Acknowledgements）
+
+感谢为本项目提交高质量 Issue 复现、测试反馈或改进建议的社区成员：
+
+| 贡献者 | 贡献类型 | 贡献摘要 |
+| :--- | :--- | :--- |
+| [@iamjager416](https://github.com/iamjager416) | Bug 复现与审计方案建议 | [dsh#1](https://github.com/JiuYue-sky/dsh-ww-auto-model-extractor/issues/1)：通过逐像素统计精准定位 Alpha 全 0 遮罩/LUT 贴图被误判为空图及材质缺失问题，推动 `v0.2.0` OpenImageIO 非预乘读图修复与卡渲多通道贴图全接入 |

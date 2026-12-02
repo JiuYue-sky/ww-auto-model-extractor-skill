@@ -2,7 +2,7 @@
 
 **面向本机合法《鸣潮》（Wuthering Waves）正式服已实装自机角色的风格化贴图审计、隔离 Blender 沙盒卡渲与动作表情展示及标准化 UE 交接包工作流（通用 Agent 包体 + 标准 `SKILL.md` 双形态）**
 
-![Version](https://img.shields.io/badge/version-v0.1.2-blue)
+![Version](https://img.shields.io/badge/version-v0.2.0-blue)
 ![Unofficial](https://img.shields.io/badge/status-Unofficial_Research_Tool-orange)
 ![License](https://img.shields.io/badge/license-MIT_(Original_Code)-green)
 ![Platform](https://img.shields.io/badge/platform-Windows_10%2F11_x64-0078D6)
@@ -56,7 +56,7 @@
    - 仅面向正式服已实装自机角色（`Role/<BodyType>/<Name>`，`IsNpc = false`），不含 NPC/Boss/怪物。
    - 内置零依赖全汉字拼音引擎（源自 MIT `mozillazg/pinyin-data`），输入中文自动按**中文、小写英文/拼音、首字母大写/驼峰英文**三通道匹配角色命名目录（如 `今汐` → `Jinxi`、`长离` → `ChangLi`、`莉莉` → `Lili`、`琳奈` → `LinNai`）。
 2. **三级贴图通道审计与隔离沙盒风格化装配**
-   - 自动结合 `MI_*.json`、后缀规则与像素统计拆分 `_N`（`_N_Normal` BC5 + `_MR` BC7）、校验 `_SDF` 面部阴影对称性并保护 `_D` 数据 Alpha 通道防误裁切。
+   - 自动结合 `MI_*.json`、后缀规则与非预乘像素统计（`oiio:UnassociatedAlpha=1`）无损拆分 `_N`（`_N_Normal` BC5 + `_MR` BC7）、校验面部 `_SDF` 对称性、保护 `_D` 数据 Alpha 通道，并将 Alpha 全 0 的有效遮罩/LUT 贴图单独归类为 `alpha_only_zero_textures`（`CHANNEL_PACKED`）接入卡渲着色器（`Ramp` / `TypeMask` / `HairUVMap` / `CommonNoiseMap` / `SDF`）。
    - 在隔离 `BLENDER_USER_*` 沙盒中自动完成自研风格化卡渲与 `UseFurry` 毛发着色器组装、物理飘带曲线合并、面部形态键（`*_ShapeKeys`）联动、近景自动构图与宿主机语言导航栏本地化，绝不污染宿主机全局 Blender 配置。
 3. **动作烘焙判据（决策 D1–D4）与 Rest-Pose FBX 往返校验**
    - 自动识别并过滤源资产中不含逐帧骨骼姿态的未烘焙控制曲线片段（如 `Land_Roll_Attack01_2`）移交 `deferred_to_ue_animations`；空中循环动作（如 `Jump_Loop`）保留并标注 `is_aerial_loop: true`。
@@ -116,6 +116,16 @@ ww-auto-model-extractor-skill/
 - **宿主机升级与发版流程**：[`docs/UPDATING_AND_RELEASE_GUIDE.md`](docs/UPDATING_AND_RELEASE_GUIDE.md)
 - **第三方开源组件与许可证全文**：[`docs/REFERENCES.md`](docs/REFERENCES.md) | [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) | [`NOTICE.md`](NOTICE.md)
 - **安全与版权方联系邮箱**：`jiuyue200712@gmail.com`（参阅 [`SECURITY.md`](SECURITY.md)）
+
+---
+
+## 社区贡献者与致谢（Contributors & Acknowledgements）
+
+感谢以下社区贡献者通过高质量复现报告与技术建议帮助持续完善本项目（本名单为开源社区贡献致谢，不涉及仓库写权限或版权共创变更）：
+
+| 贡献者 | 贡献内容 | 相关记录 |
+| :--- | :--- | :--- |
+| [@iamjager416](https://github.com/iamjager416) | 逐像素复现并定位 Alpha 全 0 的卡渲遮罩/LUT 贴图被误判为 `all_zero_textures` 导致 `Ramp` / `TypeMask` / `HairUVMap` / `CommonNoiseMap` 未接入材质的问题，并提出 RGB 非零判据与分级审计建议 | [dsh#1](https://github.com/JiuYue-sky/dsh-ww-auto-model-extractor/issues/1)（已于 `v0.2.0` 同步修复） |
 
 ---
 

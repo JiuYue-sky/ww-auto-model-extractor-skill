@@ -5,6 +5,32 @@
 
 ---
 
+## [0.2.0] - 2026-12-02
+
+### 中文更新说明（贴图非预乘像素审计根因修复、卡渲 LUT/遮罩全接入与密钥原子校验加固）
+- **根治 Alpha 全 0 遮罩/LUT 贴图被误判为 `all_zero_textures` 与通道预乘污染（修复 [dsh#1](https://github.com/JiuYue-sky/dsh-ww-auto-model-extractor/issues/1)，特别鸣谢 [@iamjager416](https://github.com/iamjager416) 提供逐像素复现数据与排查建议）**：
+  - **OpenImageIO 非预乘直读/直写修复**：在 `core/texture_auditor.py` 读写非 HDR PNG 时显式配置 `oiio:UnassociatedAlpha = 1`，彻底消除 OpenImageIO 默认将 RGB 与 Alpha 相乘导致的双重缺陷——不仅消除 `Ramp` LUT（`*_Skin`）、`TypeMask`（`*_FTM`）、`HairUVMap`（`*_HN`）、`CommonNoiseMap`（`T_Sparkle_SDF`）因 Alpha 全 0 被归零的误判，还同步根治了低粗糙度 `_N` 拆通道（`Normal.RG` / `Metallic.B` 不再被 `Roughness.A` 预乘衰减）及面部 `_SDF` / 发丝 `_HM` 的像素统计失真。
+  - **RGB / Alpha 独立分级判空与报告透传**：像素审计改为独立统计 `rgb_nz_pct`、`rgb_all_zero`、`alpha_only_zero` 与 `zero_classification`，`all_zero_textures` 仅报告真正 RGB+A 均为空白的异常贴图，并在 `stage_2.summary`、`handoff_manifest.json` 与 `DELIVERY_REPORT.md` 中新增 `alpha_only_zero_textures` 明细项；所有遮罩/LUT/法线/仅 Alpha 全 0 贴图在 Blender 均统一标定为 `CHANNEL_PACKED`。
+  - **Tier 1 材质槽位识别补全**：在 `core/config_rules.py` 补全 `HairUVMap`（`hair_flow`）、`HairRamp`（`hair_ramp`）、`CommonNoiseMap`（`noise_mask`）、`RegionIDTex`（`id_mask`）、`MatCapTex`（`matcap`），防止 `T_Sparkle_SDF` 被误计入面部 `_SDF` 镜像审计。
+- **Blender `WW_Toon_Showcase_Shader` 升级与 5 类关键卡渲遮罩/LUT 实装接入**：
+  - 在 `core/blender_assemble.py` 为展示着色器新增 `RampShadowColor` / `UseRampShadow`、`ShadowOffset` 与 `ExtraHighlight` 输入，按 `CHANNEL_PACKED` 自动加载打包并真实接入：`Ramp`（`*_Skin` 卡通渐变阴影色带，支持按 `TypeMask.G` 材质分区选行）、`TypeMask`（`*_FTM`/`*_ID` 的 R 通道 AO 阴影偏移与 A 通道闪粉遮罩）、`HairUVMap`（`*_HN` 发丝各向异性高光流向）、`CommonNoiseMap`（`T_Sparkle_SDF` 服装闪粉细节）及面部 `SDF` 柔和阴影引导；经**爱弥斯**（`all_zero_textures` 由 6→0，内嵌并真实连线贴图由 14→26 张）、**今汐**、**莉莉** 3 轮跨角色端到端实测与视觉渲染验收零回归。
+- **Stage 0 密钥写入前原子校验与临时文件零残留加固**：
+  - 当宿主机 FModel 已有可用密钥而再次传入 `--keys-file` 时，Stage 0 改为先隔离探针校验（`ignore_fmodel_keys=True`）通过后再备份并写入 `AppSettings.json`，防止误传错误密钥覆盖既有可用配置；并在 `finally` 中确定性清理 `_transient_session_keys.json`。
+- **新增专项回归单测**：新增 `test_alpha_only_zero_mask_textures_and_unpremultiplied_n_split_issue1` 与临时密钥清理单测（Python 单测总计 **30 项** 全绿）。
+
+### English Release Notes (Unassociated-Alpha Pixel Audit Fix, Toon LUT/Mask Shader Wiring & Atomic FModel Key Guard)
+- **Fixed False `all_zero_textures` Classification & OpenImageIO Premultiplication Corruption (Fixes [dsh#1](https://github.com/JiuYue-sky/dsh-ww-auto-model-extractor/issues/1); special thanks to [@iamjager416](https://github.com/iamjager416) for pixel-level reproduction and diagnostics)**:
+  - Configured `oiio:UnassociatedAlpha = 1` on OpenImageIO PNG reads and writes in `core/texture_auditor.py`, preventing OIIO from premultiplying straight RGB by Alpha — eliminating false empty reports on `alpha == 0` mask/LUT maps (`Ramp` `*_Skin`, `TypeMask` `*_FTM`, `HairUVMap` `*_HN`, `CommonNoiseMap` `T_Sparkle_SDF`) AND fixing silent Roughness-in-Alpha premultiplication distortion during packed `_N` splitting, Face `_SDF` correlation, and `*_HM` auditing.
+  - Separated `all_zero_textures` (genuinely blank RGB+A) from `alpha_only_zero_textures` (valid RGB with unused zero alpha, tagged `CHANNEL_PACKED`) across `texture_audit.json`, `handoff_manifest.json`, and `DELIVERY_REPORT.md`.
+  - Added Tier 1 MI parameter mappings (`HairUVMap`, `HairRamp`, `CommonNoiseMap`, `RegionIDTex`, `MatCapTex`) in `core/config_rules.py` so sparkle noise maps are classified as `noise_mask` instead of Face `sdf`.
+- **Wired Toon Ramp LUT, TypeMask, HairUVMap, Sparkle Noise & Face SDF into `WW_Toon_Showcase_Shader`**:
+  - Extended `core/blender_assemble.py` to load (`CHANNEL_PACKED`), pack, and actively wire `Ramp` (`*_Skin` LUT with `TypeMask.G` zone row selection), `TypeMask` (`*_FTM`/`*_ID` AO shadow offset + sparkle gating), `HairUVMap` (`*_HN` anisotropic hair sheen), `CommonNoiseMap` (`T_Sparkle_SDF` outfit glitter), and Face `SDF` shadow cue. Verified across 3 full live character runs (`Aimisi`: `all_zero_textures` 6→0, packed & actively linked textures 14→26; `Jinxi`; `Lili`) with visual render review.
+- **Atomic Validate-Before-Write FModel Guard & Transient Key Cleanup**:
+  - Stage 0 now validates host-supplied `--keys-file` in isolation (`ignore_fmodel_keys=True`) before mutating existing FModel `AppSettings.json`, and always unlinks `_transient_session_keys.json` in `finally`.
+- **Expanded Automated Regression Suite**: Added `test_alpha_only_zero_mask_textures_and_unpremultiplied_n_split_issue1` (30 Python unit tests passing).
+
+---
+
 ## [0.1.2] - 2026-11-27
 
 ### 中文更新说明（本地 FModel 自动关联修复与防过度回避优化）

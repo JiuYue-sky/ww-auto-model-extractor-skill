@@ -135,41 +135,33 @@ class PipelineOrchestrator:
                 "host_notice": f"{INVALID_KEY_NOTICE_ZH}（校验详情：{err_detail}）",
             }
 
-        # Automatically link FModel (always creating .bak backup first) whenever:
-        #   (a) explicit consent_link_fmodel=True, OR
-        #   (b) host explicitly supplied a valid local keys_file path, OR
-        #   (c) local keys already exist on host (e.g. moved WW drive / local keys.json in FModel dir) and FModel just needs link repair.
-        should_link_fmodel = bool(
-            consent_link_fmodel
-            or (uk_probe.get("provided") and uk_probe.get("ok"))
-            or (env["fmodel"].get("has_local_keys_ready") and env["fmodel"].get("needs_link_repair"))
-        )
-
         bootstrap_actions: List[Dict[str, Any]] = []
-        if consent_downloads or should_link_fmodel:
-            bootstrap_actions = apply_consented_bootstrap(
+        # 1. Execute consented software/runtime downloads FIRST (without mutating FModel AppSettings.json yet)
+        if consent_downloads:
+            dl_actions = apply_consented_bootstrap(
                 self.project_root,
                 env,
                 consent_downloads=consent_downloads,
-                consent_link_fmodel=should_link_fmodel,
-                keys_bundle_path=extra_keys_file,
+                consent_link_fmodel=False,
+                keys_bundle_path=None,
                 fmodel_appsettings_path=fmodel_appsettings_path,
             )
-            failed_boot = [a for a in bootstrap_actions if a.get("status") == "FAIL"]
-            if failed_boot:
+            bootstrap_actions.extend(dl_actions)
+            failed_dl = [a for a in dl_actions if a.get("status") == "FAIL"]
+            if failed_dl:
                 return {
                     "stage": 0,
                     "status": "FAIL",
-                    "code": failed_boot[0].get("code", "BOOTSTRAP_OR_KEY_LINK_FAILED"),
+                    "code": failed_dl[0].get("code", "BOOTSTRAP_OR_KEY_LINK_FAILED"),
                     "bootstrap_actions": bootstrap_actions,
-                    "host_notice": "\n".join(a.get("host_notice") or a.get("error", "") for a in failed_boot),
-                    "error": failed_boot[0].get("error", "Bootstrap/link action failed"),
+                    "host_notice": "\n".join(a.get("host_notice") or a.get("error", "") for a in failed_dl),
+                    "error": failed_dl[0].get("error", "Bootstrap download failed"),
                 }
-            for act in bootstrap_actions:
+            for act in dl_actions:
                 if act.get("host_notice"):
                     host_notices.append(act["host_notice"])
-            effective_blender = None if any(a.get("component") == "blender" and a.get("status") == "INSTALLED" for a in bootstrap_actions) else blender_path
-            effective_fmodel = None if any(a.get("component") == "fmodel" and a.get("status") == "INSTALLED" for a in bootstrap_actions) else fmodel_dir
+            effective_blender = None if any(a.get("component") == "blender" and a.get("status") == "INSTALLED" for a in dl_actions) else blender_path
+            effective_fmodel = None if any(a.get("component") == "fmodel" and a.get("status") == "INSTALLED" for a in dl_actions) else fmodel_dir
             env = detect_full_environment(
                 self.project_root,
                 game_dir=game_dir,
@@ -180,6 +172,7 @@ class PipelineOrchestrator:
                 work_dir=self.work_dir,
             )
 
+        # 2. If host still lacks required Blender/Oodle/keys before probing, pause BEFORE mutating existing FModel config
         missing_required = [c for c in env.get("consent_actions", []) if c.get("required")]
         if missing_required:
             return {
@@ -204,8 +197,84 @@ class PipelineOrchestrator:
                 "error": f"底层解析组件不可用: {env['ww_extract'].get('error') or env['ww_extract'].get('self_test')}",
             }
 
-        # Active local key usability probe right in Stage 0: fail clearly ONLY if local keys themselves are broken/expired!
-        aes_check = resolve_and_verify_aes_keys(env, self.work_dir, extra_keys_file=extra_keys_file)
+        # 3. Atomic validate-before-write: when host explicitly provides keys_file, probe ONLY keys_file in isolation
+        #    BEFORE modifying FModel AppSettings.json so an invalid/wrong key NEVER overwrites working local keys!
+        pre_probe_aes: Optional[Dict[str, Any]] = None
+        if uk_probe.get("provided") and uk_probe.get("ok"):
+            try:
+                pre_probe_aes = resolve_and_verify_aes_keys(
+                    env,
+                    self.work_dir,
+                    extra_keys_file=extra_keys_file,
+                    ignore_fmodel_keys=True,
+                    cleanup_transient=True,
+                )
+            finally:
+                (self.work_dir / "_transient_session_keys.json").unlink(missing_ok=True)
+            if pre_probe_aes.get("status") == "FAIL":
+                return {
+                    "stage": 0,
+                    "status": "FAIL",
+                    "code": pre_probe_aes.get("code", "HOST_KEYS_INVALID"),
+                    "env": env,
+                    "aes": pre_probe_aes,
+                    "bootstrap_actions": bootstrap_actions,
+                    "host_notice": pre_probe_aes.get("host_notice") or INVALID_KEY_NOTICE_ZH,
+                    "error": pre_probe_aes.get("error", INVALID_KEY_NOTICE_ZH),
+                }
+
+        # 4. Link local FModel (always creating .bak backup first) ONLY AFTER keys_file passed live pak verification
+        should_link_fmodel = bool(
+            consent_link_fmodel
+            or (uk_probe.get("provided") and uk_probe.get("ok"))
+            or (env["fmodel"].get("has_local_keys_ready") and env["fmodel"].get("needs_link_repair"))
+        )
+        if should_link_fmodel:
+            link_actions = apply_consented_bootstrap(
+                self.project_root,
+                env,
+                consent_downloads=None,
+                consent_link_fmodel=True,
+                keys_bundle_path=extra_keys_file,
+                fmodel_appsettings_path=fmodel_appsettings_path,
+            )
+            bootstrap_actions.extend(link_actions)
+            failed_link = [a for a in link_actions if a.get("status") == "FAIL"]
+            if failed_link:
+                return {
+                    "stage": 0,
+                    "status": "FAIL",
+                    "code": failed_link[0].get("code", "BOOTSTRAP_OR_KEY_LINK_FAILED"),
+                    "bootstrap_actions": bootstrap_actions,
+                    "host_notice": "\n".join(a.get("host_notice") or a.get("error", "") for a in failed_link),
+                    "error": failed_link[0].get("error", "FModel link action failed"),
+                }
+            for act in link_actions:
+                if act.get("host_notice"):
+                    host_notices.append(act["host_notice"])
+            env = detect_full_environment(
+                self.project_root,
+                game_dir=game_dir,
+                blender_path=blender_path if not consent_downloads else None,
+                fmodel_dir=fmodel_dir if not consent_downloads else None,
+                fmodel_appsettings_path=fmodel_appsettings_path,
+                extra_keys_file=extra_keys_file,
+                work_dir=self.work_dir,
+            )
+
+        # 5. Active local key usability probe for host FModel keys (reuse pre_probe_aes when keys_file was just verified)
+        if pre_probe_aes is not None:
+            aes_check = pre_probe_aes
+        else:
+            try:
+                aes_check = resolve_and_verify_aes_keys(
+                    env,
+                    self.work_dir,
+                    extra_keys_file=extra_keys_file,
+                    cleanup_transient=True,
+                )
+            finally:
+                (self.work_dir / "_transient_session_keys.json").unlink(missing_ok=True)
         if aes_check.get("status") == "FAIL":
             return {
                 "stage": 0,

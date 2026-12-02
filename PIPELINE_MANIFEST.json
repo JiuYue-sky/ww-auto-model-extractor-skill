@@ -1,7 +1,7 @@
 {
-  "manifest_version": "0.1.2",
+  "manifest_version": "0.2.0",
   "project_name": "ww-auto-model-extractor-skill",
-  "core_version": "0.1.2",
+  "core_version": "0.2.0",
   "handoff_schema_version": "0.1.0",
   "description": "[非官方]《鸣潮》（Wuthering Waves）正式服已实装自机角色风格化贴图审计、隔离 Blender 沙盒卡通渲染与游戏内动作表情展示及标准化 UE 交接包管线（通用 Agent 包体 + 标准 SKILL.md 双形态，无需本机安装 Unreal Engine）。",
   "entrypoint": "orchestrator.py",
@@ -72,7 +72,7 @@
       "id": 2,
       "name": "texture_three_tier_audit",
       "command": "python orchestrator.py --step 2",
-      "verify_gate": "VerifyGate 3 (MI JSON -> Regex -> Pixel Stats via Blender Python OIIO/numpy; _N BC5+BC7 split; _SDF variance & mirror correlation; _D RGBA & alpha semantics; all-zero detection)",
+      "verify_gate": "VerifyGate 3 (MI JSON -> Regex -> Unassociated-Alpha Pixel Stats via Blender Python OIIO/numpy; _N BC5+BC7 split; _SDF variance & mirror correlation; _D RGBA & alpha semantics; separate all_zero_textures vs alpha_only_zero_textures with CHANNEL_PACKED tagging)",
       "statuses": ["PASS", "FAIL"]
     },
     {

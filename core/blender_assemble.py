@@ -864,6 +864,10 @@ def ensure_ww_toon_node_group():
     _add_socket("UseAlphaClip", "INPUT", "NodeSocketFloat", 0.0)
     _add_socket("AlphaThreshold", "INPUT", "NodeSocketFloat", ALPHA_CLIP_THRESHOLD)
     _add_socket("ShadowTint", "INPUT", "NodeSocketColor", TOON_SHADOW_COLOR)
+    _add_socket("ShadowOffset", "INPUT", "NodeSocketFloat", 0.0)
+    _add_socket("RampShadowColor", "INPUT", "NodeSocketColor", TOON_SHADOW_COLOR)
+    _add_socket("UseRampShadow", "INPUT", "NodeSocketFloat", 0.0)
+    _add_socket("ExtraHighlight", "INPUT", "NodeSocketColor", (0.0, 0.0, 0.0, 1.0))
     _add_socket("Brightness", "INPUT", "NodeSocketFloat", 1.15)
 
     nodes = ng.nodes
@@ -918,7 +922,12 @@ def ensure_ww_toon_node_group():
 
     dot = nodes.new("ShaderNodeVectorMath")
     dot.operation = "DOT_PRODUCT"
-    dot.location = (240, -320)
+    dot.location = (180, -320)
+
+    # Optional AO / SDF shadow offset before cel ramp (default 0.0)
+    add_off = nodes.new("ShaderNodeMath")
+    add_off.operation = "ADD"
+    add_off.location = (240, -200)
 
     # Smooth cel ramp (soft anime shadow band)
     ramp = nodes.new("ShaderNodeValToRGB")
@@ -929,7 +938,10 @@ def ensure_ww_toon_node_group():
     ramp.color_ramp.elements[1].position = 0.28
     ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1.0)
 
-    # Shadow color = BaseColor * ShadowTint (soft cool shadow, never crushed black)
+    # Blend fallback ShadowTint with character Ramp LUT shadow tint when UseRampShadow > 0
+    _rtint_node, rtint_fac, rtint_a, rtint_b, rtint_out = _new_rgba_mix("MIX", (-140, 160))
+
+    # Shadow color = BaseColor * EffectiveShadowTint (soft anime cel shadow, never crushed black)
     _mul_node, mul_fac, mul_a, mul_b, mul_out = _new_rgba_mix("MULTIPLY", (20, 160))
     mul_fac.default_value = 0.58
 
@@ -940,16 +952,20 @@ def ensure_ww_toon_node_group():
     lw = nodes.new("ShaderNodeLayerWeight")
     lw.inputs["Blend"].default_value = 0.22
     lw.location = (20, 380)
-    _rim_node, rim_fac, rim_a, rim_b, rim_out = _new_rgba_mix("ADD", (380, 220))
+    _rim_node, rim_fac, rim_a, rim_b, rim_out = _new_rgba_mix("ADD", (360, 220))
     rim_b.default_value = (0.14, 0.14, 0.17, 1.0)
+
+    # Additive anisotropic hair sheen / sparkle highlight (default 0,0,0 -> no-op)
+    _ext_node, ext_fac, ext_a, ext_b, ext_out = _new_rgba_mix("ADD", (430, 220))
+    ext_fac.default_value = 1.0
 
     # Emission toon output (immune to harsh dark EEVEE shadows, clean anime look)
     emis = nodes.new("ShaderNodeEmission")
-    emis.location = (440, 40)
+    emis.location = (520, 40)
 
     # Optional Alpha Clip (ONLY enabled for Masked/Hair slots!)
     transp = nodes.new("ShaderNodeBsdfTransparent")
-    transp.location = (440, -140)
+    transp.location = (520, -140)
     cmp_alpha = nodes.new("ShaderNodeMath")
     cmp_alpha.operation = "GREATER_THAN"
     cmp_alpha.location = (180, -520)
@@ -958,7 +974,7 @@ def ensure_ww_toon_node_group():
     mix_clip.inputs["A"].default_value = 1.0  # when UseAlphaClip=0 -> always 1.0 (opaque)
     mix_clip.location = (360, -480)
     mix_shader = nodes.new("ShaderNodeMixShader")
-    mix_shader.location = (560, 0)
+    mix_shader.location = (640, 0)
 
     # Links
     links.new(n_in.outputs["NormalColor"], sep_n.inputs["Color"])
@@ -973,10 +989,16 @@ def ensure_ww_toon_node_group():
 
     links.new(mix_n.outputs["Result"], dot.inputs[0])
     links.new(light_dir.outputs["Vector"], dot.inputs[1])
-    links.new(dot.outputs["Value"], ramp.inputs["Fac"])
+    links.new(dot.outputs["Value"], add_off.inputs[0])
+    links.new(n_in.outputs["ShadowOffset"], add_off.inputs[1])
+    links.new(add_off.outputs["Value"], ramp.inputs["Fac"])
+
+    links.new(n_in.outputs["UseRampShadow"], rtint_fac)
+    links.new(n_in.outputs["ShadowTint"], rtint_a)
+    links.new(n_in.outputs["RampShadowColor"], rtint_b)
 
     links.new(n_in.outputs["BaseColor"], mul_a)
-    links.new(n_in.outputs["ShadowTint"], mul_b)
+    links.new(rtint_out, mul_b)
 
     links.new(ramp.outputs["Color"], cel_fac)
     links.new(mul_out, cel_a)
@@ -985,7 +1007,10 @@ def ensure_ww_toon_node_group():
     links.new(lw.outputs["Facing"], rim_fac)
     links.new(cel_out, rim_a)
 
-    links.new(rim_out, emis.inputs["Color"])
+    links.new(rim_out, ext_a)
+    links.new(n_in.outputs["ExtraHighlight"], ext_b)
+
+    links.new(ext_out, emis.inputs["Color"])
     links.new(n_in.outputs["Brightness"], emis.inputs["Strength"])
 
     links.new(n_in.outputs["Alpha"], cmp_alpha.inputs[0])
@@ -1055,10 +1080,15 @@ def apply_materials_from_audit(mesh_objs: List[Any], audit_data: Dict[str, Any])
             type_mask_tex_info = None
             fur_card_tex_info = None
             hair_mask_tex_info = None
+            ramp_tex_info = None
+            hair_flow_tex_info = None
+            noise_tex_info = None
+            sdf_tex_info = None
             is_hair_masked = any(tok in mat_base.lower() for tok in HAIR_MASK_TOKENS)
             is_fur_shader = False
             clip_val = ALPHA_CLIP_THRESHOLD
             mi_scalars = (mi.get("scalars") or {}) if mi else {}
+            mi_switches = (mi.get("switches") or {}) if mi else {}
 
             if mi:
                 is_hair_masked = bool(mi.get("is_hair_or_masked", is_hair_masked))
@@ -1069,10 +1099,12 @@ def apply_materials_from_audit(mesh_objs: List[Any], audit_data: Dict[str, Any])
                     trec = tex_by_stem.get(tstem)
                     if not trec:
                         continue
+                    pa_trec = trec.get("pixel_audit") or {}
+                    is_genuinely_empty = bool(pa_trec.get("all_zero"))
                     sem = binfo["semantic_slot"]
                     pname_low = _pname.lower()
                     if pname_low in ("fur_tex", "furtex") or sem == "fur_mask":
-                        if "default" not in tstem and fur_card_tex_info is None:
+                        if "default" not in tstem and not is_genuinely_empty and fur_card_tex_info is None:
                             fur_card_tex_info = trec
                     elif sem == "base_color":
                         if SWITCH_TOKEN in tstem:
@@ -1081,12 +1113,27 @@ def apply_materials_from_audit(mesh_objs: List[Any], audit_data: Dict[str, Any])
                             # Prefer MainTex over PM_Diffuse when both are listed (e.g. Tail_D vs _M)
                             base_tex_info = trec
                     elif sem == "normal_packed" and normal_tex_info is None:
-                        normal_tex_info = trec
-                    elif (pname_low == "typemask" or sem == "id_mask") and type_mask_tex_info is None:
-                        if "default" not in tstem and tstem != "white":
-                            type_mask_tex_info = trec
+                        if not is_genuinely_empty:
+                            normal_tex_info = trec
+                    elif (pname_low == "typemask" or sem in ("id_mask", "ftm_mask")) and (pname_low == "typemask" or type_mask_tex_info is None):
+                        if "default" not in tstem and tstem != "white" and not is_genuinely_empty:
+                            # Prefer explicit TypeMask parameter over RegionIDTex/generic id_mask
+                            if pname_low == "typemask" or type_mask_tex_info is None:
+                                type_mask_tex_info = trec
+                    elif (pname_low in ("ramp", "skinramp", "ramptex") or sem == "skin_ramp") and ramp_tex_info is None:
+                        if "default" not in tstem and not is_genuinely_empty:
+                            ramp_tex_info = trec
+                    elif (pname_low == "hairuvmap" or sem == "hair_flow" or tstem.endswith("_hn")) and hair_flow_tex_info is None:
+                        if "default" not in tstem and not is_genuinely_empty:
+                            hair_flow_tex_info = trec
+                    elif (pname_low == "commonnoisemap" or sem == "noise_mask" or "sparkle" in tstem) and noise_tex_info is None:
+                        if "default" not in tstem and not is_genuinely_empty:
+                            noise_tex_info = trec
+                    elif (sem == "sdf" or (pname_low in ("masktex", "sdftex", "facesdf") and "_sdf" in tstem and "sparkle" not in tstem)) and sdf_tex_info is None:
+                        if "default" not in tstem and not is_genuinely_empty:
+                            sdf_tex_info = trec
                     elif (sem == "hair_mask" or tstem.endswith("_hm")) and hair_mask_tex_info is None:
-                        if "default" not in tstem and not trec.get("pixel_audit", {}).get("all_zero"):
+                        if "default" not in tstem and not is_genuinely_empty:
                             hair_mask_tex_info = trec
 
             # Tier 2 fallback by material name stem if Tier 1 missed (e.g. MI_6XingStar -> T_6XingStar_D)
@@ -1383,6 +1430,304 @@ def apply_materials_from_audit(mesh_objs: List[Any], audit_data: Dict[str, Any])
                 nt.links.new(tex_n.outputs["Color"], grp.inputs["NormalColor"])
                 grp.inputs["UseNormal"].default_value = 1.0
 
+            # === Stylized Kuro Mask / LUT Shader Wiring (Issue #1: CHANNEL_PACKED straight RGB) ===
+            def _mix_rgba_mat(blend_type: str, loc: Tuple[int, int]):
+                if is_b4:
+                    mn = nt.nodes.new("ShaderNodeMix")
+                    mn.data_type = "RGBA"
+                    mn.blend_type = blend_type
+                    mn.location = loc
+                    return mn, mn.inputs["Factor"], mn.inputs["A"], mn.inputs["B"], mn.outputs["Result"]
+                mn = nt.nodes.new("ShaderNodeMixRGB")
+                mn.blend_type = blend_type
+                mn.location = loc
+                return mn, mn.inputs["Fac"], mn.inputs["Color1"], mn.inputs["Color2"], mn.outputs["Color"]
+
+            mat_low = mat_base.lower()
+            is_face_mat = "face" in mat_low
+            is_eye_mat = "eye" in mat_low
+            is_hair_slot = ("hair" in mat_low) or ("bang" in mat_low)
+            is_outline_mat = mat_low.endswith("_ol") or "_ol" in mat_low
+
+            tex_tm = None
+            sep_tm = None
+            tm_has_r_ao = False
+            tm_has_g_region = False
+            tm_has_a_sparkle = False
+            shadow_offset_sock = None
+            extra_hl_sock = None
+
+            # 1. TypeMask (_FTM / _ID): AO crease bias (R), material region Ramp-V selector (G), sparkle mask (A)
+            if type_mask_tex_info is not None and not is_outline_mat and not is_eye_mat:
+                tm_stats = (type_mask_tex_info.get("pixel_audit") or {}).get("channel_stats") or []
+                if len(tm_stats) >= 1 and float(tm_stats[0].get("std", 0.0)) > 1.0:
+                    tm_has_r_ao = True
+                if len(tm_stats) >= 2 and float(tm_stats[1].get("std", 0.0)) > 1.0:
+                    tm_has_g_region = True
+                if len(tm_stats) >= 4:
+                    a_nz = float(tm_stats[3].get("nz_pct", 0.0))
+                    if 0.1 <= a_nz <= 65.0:
+                        tm_has_a_sparkle = True
+
+                img_tm = _load_image_once(type_mask_tex_info["disk_path"], "Non-Color", "CHANNEL_PACKED")
+                tex_tm = nt.nodes.new("ShaderNodeTexImage")
+                tex_tm.image = img_tm
+                tex_tm.label = "TypeMask (_FTM / _ID)"
+                tex_tm.location = (-980, -180)
+                sep_tm = nt.nodes.new("ShaderNodeSeparateColor")
+                sep_tm.location = (-720, -180)
+                nt.links.new(tex_tm.outputs["Color"], sep_tm.inputs["Color"])
+
+                if tm_has_r_ao and not is_fur_shader:
+                    ao_sub = nt.nodes.new("ShaderNodeMath")
+                    ao_sub.operation = "SUBTRACT"
+                    ao_sub.inputs[1].default_value = 1.0
+                    ao_sub.location = (-520, -140)
+                    ao_mul = nt.nodes.new("ShaderNodeMath")
+                    ao_mul.operation = "MULTIPLY"
+                    ao_mul.inputs[1].default_value = 0.16 if is_face_mat else 0.22
+                    ao_mul.location = (-340, -140)
+                    nt.links.new(sep_tm.outputs["Red"], ao_sub.inputs[0])
+                    nt.links.new(ao_sub.outputs["Value"], ao_mul.inputs[0])
+                    shadow_offset_sock = ao_mul.outputs["Value"]
+
+            # 2. Face SDF (MaskTex -> T_*Face_SDF): subtle anime facial shadow contour cue
+            face_sdf_wired = False
+            if sdf_tex_info is not None and is_face_mat and bool(mi_switches.get("UseSDFShadow", True)):
+                img_sdf = _load_image_once(sdf_tex_info["disk_path"], "Non-Color", "CHANNEL_PACKED")
+                tex_sdf = nt.nodes.new("ShaderNodeTexImage")
+                tex_sdf.image = img_sdf
+                tex_sdf.label = "Face Shadow SDF (_SDF)"
+                tex_sdf.location = (-980, -480)
+                sep_sdf = nt.nodes.new("ShaderNodeSeparateColor")
+                sep_sdf.location = (-720, -480)
+                sdf_sub = nt.nodes.new("ShaderNodeMath")
+                sdf_sub.operation = "SUBTRACT"
+                sdf_sub.inputs[1].default_value = 0.5
+                sdf_sub.location = (-520, -480)
+                sdf_mul = nt.nodes.new("ShaderNodeMath")
+                sdf_mul.operation = "MULTIPLY"
+                sdf_mul.inputs[1].default_value = 0.12
+                sdf_mul.location = (-340, -480)
+                nt.links.new(tex_sdf.outputs["Color"], sep_sdf.inputs["Color"])
+                nt.links.new(sep_sdf.outputs["Red"], sdf_sub.inputs[0])
+                nt.links.new(sdf_sub.outputs["Value"], sdf_mul.inputs[0])
+                if shadow_offset_sock is not None:
+                    off_add = nt.nodes.new("ShaderNodeMath")
+                    off_add.operation = "ADD"
+                    off_add.location = (-180, -320)
+                    nt.links.new(shadow_offset_sock, off_add.inputs[0])
+                    nt.links.new(sdf_mul.outputs["Value"], off_add.inputs[1])
+                    shadow_offset_sock = off_add.outputs["Value"]
+                else:
+                    shadow_offset_sock = sdf_mul.outputs["Value"]
+                face_sdf_wired = True
+
+            if shadow_offset_sock is not None:
+                nt.links.new(shadow_offset_sock, grp.inputs["ShadowOffset"])
+
+            # 3. Character Toon Ramp LUT (Ramp -> T_*_Skin.png, 512x25 sRGB, straight RGB / alpha=0)
+            ramp_wired = False
+            if ramp_tex_info is not None and not is_outline_mat and not is_eye_mat:
+                img_ramp = _load_image_once(ramp_tex_info["disk_path"], "sRGB", "CHANNEL_PACKED")
+                tex_ramp = nt.nodes.new("ShaderNodeTexImage")
+                tex_ramp.image = img_ramp
+                tex_ramp.extension = "EXTEND"
+                tex_ramp.interpolation = "Linear"
+                tex_ramp.label = "Toon Shadow Ramp LUT (_Skin)"
+                tex_ramp.location = (-420, 620)
+
+                r_geom = nt.nodes.new("ShaderNodeNewGeometry")
+                r_geom.location = (-1160, 660)
+                r_ldir = nt.nodes.new("ShaderNodeCombineXYZ")
+                r_ldir.inputs[0].default_value = 0.35
+                r_ldir.inputs[1].default_value = -0.78
+                r_ldir.inputs[2].default_value = 0.52
+                r_ldir.location = (-1160, 500)
+                r_dot = nt.nodes.new("ShaderNodeVectorMath")
+                r_dot.operation = "DOT_PRODUCT"
+                r_dot.location = (-960, 620)
+                nt.links.new(r_geom.outputs["Normal"], r_dot.inputs[0])
+                nt.links.new(r_ldir.outputs["Vector"], r_dot.inputs[1])
+
+                # Map N.L into [0.05..0.85] to stay cleanly inside Kuro's valid shadow-ramp range (avoids x=511 edge padding)
+                r_map_u = nt.nodes.new("ShaderNodeMapRange")
+                r_map_u.clamp = True
+                r_map_u.inputs["From Min"].default_value = -0.35
+                r_map_u.inputs["From Max"].default_value = 0.55
+                r_map_u.inputs["To Min"].default_value = 0.05
+                r_map_u.inputs["To Max"].default_value = 0.85
+                r_map_u.location = (-780, 620)
+                nt.links.new(r_dot.outputs["Value"], r_map_u.inputs["Value"])
+
+                r_comb = nt.nodes.new("ShaderNodeCombineXYZ")
+                r_comb.location = (-600, 620)
+                nt.links.new(r_map_u.outputs["Result"], r_comb.inputs["X"])
+
+                if sep_tm is not None and tm_has_g_region and not is_face_mat and not is_hair_slot:
+                    # Use TypeMask.G material zone ID to select vertical Ramp LUT band (top=skin, mid=cloth, lower=metal/trim)
+                    r_map_v = nt.nodes.new("ShaderNodeMapRange")
+                    r_map_v.clamp = True
+                    r_map_v.inputs["From Min"].default_value = 0.0
+                    r_map_v.inputs["From Max"].default_value = 1.0
+                    r_map_v.inputs["To Min"].default_value = 0.90
+                    r_map_v.inputs["To Max"].default_value = 0.14
+                    r_map_v.location = (-780, 440)
+                    nt.links.new(sep_tm.outputs["Green"], r_map_v.inputs["Value"])
+                    nt.links.new(r_map_v.outputs["Result"], r_comb.inputs["Y"])
+                else:
+                    if is_face_mat:
+                        default_ramp_v = 0.92  # top skin rows (row 0..2)
+                    elif is_hair_slot:
+                        default_ramp_v = 0.72  # hair cel shadow band (row 5..8)
+                    else:
+                        default_ramp_v = 0.54  # cloth/armor mid band
+                    r_comb.inputs["Y"].default_value = default_ramp_v
+
+                nt.links.new(r_comb.outputs["Vector"], tex_ramp.inputs["Vector"])
+                nt.links.new(tex_ramp.outputs["Color"], grp.inputs["RampShadowColor"])
+
+                raw_ramp_int = float(mi_scalars.get("RampInt", 0.45))
+                if is_face_mat:
+                    ramp_weight = max(0.18, min(0.32, raw_ramp_int if raw_ramp_int > 0.05 else 0.25))
+                else:
+                    ramp_weight = max(0.28, min(0.55, raw_ramp_int if raw_ramp_int > 0.05 else 0.45))
+                grp.inputs["UseRampShadow"].default_value = ramp_weight
+                ramp_wired = True
+
+            # 4. Hair Anisotropic Flow (HairUVMap -> *_HN, Non-Color CHANNEL_PACKED, alpha=0)
+            hair_flow_wired = False
+            if hair_flow_tex_info is not None and is_hair_slot and not is_outline_mat:
+                img_hn = _load_image_once(hair_flow_tex_info["disk_path"], "Non-Color", "CHANNEL_PACKED")
+                tex_hn = nt.nodes.new("ShaderNodeTexImage")
+                tex_hn.image = img_hn
+                tex_hn.label = "Hair Aniso Flow (HairUVMap _HN)"
+                tex_hn.location = (-980, 880)
+                sep_hn = nt.nodes.new("ShaderNodeSeparateColor")
+                sep_hn.location = (-720, 880)
+                nt.links.new(tex_hn.outputs["Color"], sep_hn.inputs["Color"])
+
+                # Convert HN.G tangent flow deviation into a smooth directional hair sheen band
+                hn_sub = nt.nodes.new("ShaderNodeMath")
+                hn_sub.operation = "SUBTRACT"
+                hn_sub.inputs[1].default_value = 0.5
+                hn_sub.location = (-540, 880)
+                hn_abs = nt.nodes.new("ShaderNodeMath")
+                hn_abs.operation = "ABSOLUTE"
+                hn_abs.location = (-380, 880)
+                hn_band = nt.nodes.new("ShaderNodeMapRange")
+                hn_band.clamp = True
+                hn_band.inputs["From Min"].default_value = 0.0
+                hn_band.inputs["From Max"].default_value = 0.35
+                hn_band.inputs["To Min"].default_value = 1.0
+                hn_band.inputs["To Max"].default_value = 0.0
+                hn_band.location = (-220, 880)
+                nt.links.new(sep_hn.outputs["Green"], hn_sub.inputs[0])
+                nt.links.new(hn_sub.outputs["Value"], hn_abs.inputs[0])
+                nt.links.new(hn_abs.outputs["Value"], hn_band.inputs["Value"])
+
+                hn_lw = nt.nodes.new("ShaderNodeLayerWeight")
+                hn_lw.inputs["Blend"].default_value = 0.35
+                hn_lw.location = (-380, 1040)
+                hn_mul = nt.nodes.new("ShaderNodeMath")
+                hn_mul.operation = "MULTIPLY"
+                hn_mul.use_clamp = True
+                hn_mul.location = (-60, 920)
+                nt.links.new(hn_band.outputs["Result"], hn_mul.inputs[0])
+                nt.links.new(hn_lw.outputs["Facing"], hn_mul.inputs[1])
+
+                hn_scale = nt.nodes.new("ShaderNodeMath")
+                hn_scale.operation = "MULTIPLY"
+                hn_scale.use_clamp = True
+                hn_scale.inputs[1].default_value = 0.14
+                hn_scale.location = (100, 920)
+                nt.links.new(hn_mul.outputs["Value"], hn_scale.inputs[0])
+
+                _hhl_n, hhl_fac, hhl_a, hhl_b, hhl_out = _mix_rgba_mat("MIX", (260, 920))
+                hhl_a.default_value = (0.0, 0.0, 0.0, 1.0)
+                hhl_b.default_value = (0.98, 0.96, 1.0, 1.0)
+                nt.links.new(hn_scale.outputs["Value"], hhl_fac)
+                extra_hl_sock = hhl_out
+                hair_flow_wired = True
+
+            # 5. Outfit Sparkle / Glitter (CommonNoiseMap -> T_Sparkle_SDF, Non-Color CHANNEL_PACKED, alpha=0)
+            sparkle_wired = False
+            if noise_tex_info is not None and bool(mi_switches.get("UseSparkle", False)) and not is_outline_mat and not is_face_mat:
+                sp_tiling = max(3.0, min(14.0, float(mi_scalars.get("SparkleTiling", 8.0))))
+                sp_tc = nt.nodes.new("ShaderNodeTexCoord")
+                sp_tc.location = (-1180, -760)
+                sp_map = nt.nodes.new("ShaderNodeMapping")
+                sp_map.inputs["Scale"].default_value = (sp_tiling, sp_tiling, 1.0)
+                sp_map.location = (-980, -760)
+                nt.links.new(sp_tc.outputs["UV"], sp_map.inputs["Vector"])
+
+                img_sp = _load_image_once(noise_tex_info["disk_path"], "Non-Color", "CHANNEL_PACKED")
+                tex_sp = nt.nodes.new("ShaderNodeTexImage")
+                tex_sp.image = img_sp
+                tex_sp.extension = "REPEAT"
+                tex_sp.label = "Sparkle Noise (CommonNoiseMap)"
+                tex_sp.location = (-780, -760)
+                nt.links.new(sp_map.outputs["Vector"], tex_sp.inputs["Vector"])
+
+                sep_sp = nt.nodes.new("ShaderNodeSeparateColor")
+                sep_sp.location = (-520, -760)
+                nt.links.new(tex_sp.outputs["Color"], sep_sp.inputs["Color"])
+
+                # Isolate bright pinpoint glitter dots from T_Sparkle_SDF.R
+                sp_thr = nt.nodes.new("ShaderNodeMapRange")
+                sp_thr.clamp = True
+                sp_thr.inputs["From Min"].default_value = 0.72
+                sp_thr.inputs["From Max"].default_value = 0.96
+                sp_thr.inputs["To Min"].default_value = 0.0
+                sp_thr.inputs["To Max"].default_value = 1.0
+                sp_thr.location = (-340, -760)
+                nt.links.new(sep_sp.outputs["Red"], sp_thr.inputs["Value"])
+
+                sp_val_sock = sp_thr.outputs["Result"]
+                if tex_tm is not None and tm_has_a_sparkle:
+                    sp_mask_mul = nt.nodes.new("ShaderNodeMath")
+                    sp_mask_mul.operation = "MULTIPLY"
+                    sp_mask_mul.use_clamp = True
+                    sp_mask_mul.location = (-160, -760)
+                    nt.links.new(sp_val_sock, sp_mask_mul.inputs[0])
+                    nt.links.new(tex_tm.outputs["Alpha"], sp_mask_mul.inputs[1])
+                    sp_val_sock = sp_mask_mul.outputs["Value"]
+
+                sp_lw = nt.nodes.new("ShaderNodeLayerWeight")
+                sp_lw.inputs["Blend"].default_value = 0.25
+                sp_lw.location = (-340, -940)
+                sp_view = nt.nodes.new("ShaderNodeMath")
+                sp_view.operation = "MULTIPLY"
+                sp_view.use_clamp = True
+                sp_view.location = (0, -820)
+                nt.links.new(sp_val_sock, sp_view.inputs[0])
+                nt.links.new(sp_lw.outputs["Facing"], sp_view.inputs[1])
+
+                sp_int = nt.nodes.new("ShaderNodeMath")
+                sp_int.operation = "MULTIPLY"
+                sp_int.use_clamp = True
+                sp_int.inputs[1].default_value = 0.42 if tm_has_a_sparkle else 0.16
+                sp_int.location = (160, -820)
+                nt.links.new(sp_view.outputs["Value"], sp_int.inputs[0])
+
+                _spl_n, spl_fac, spl_a, spl_b, spl_out = _mix_rgba_mat("MIX", (320, -820))
+                spl_a.default_value = (0.0, 0.0, 0.0, 1.0)
+                spl_b.default_value = (0.96, 0.98, 1.0, 1.0)
+                nt.links.new(sp_int.outputs["Value"], spl_fac)
+
+                if extra_hl_sock is not None:
+                    _eh_n, eh_fac, eh_a, eh_b, eh_out = _mix_rgba_mat("ADD", (480, -400))
+                    eh_fac.default_value = 1.0
+                    nt.links.new(extra_hl_sock, eh_a)
+                    nt.links.new(spl_out, eh_b)
+                    extra_hl_sock = eh_out
+                else:
+                    extra_hl_sock = spl_out
+                sparkle_wired = True
+
+            if extra_hl_sock is not None:
+                nt.links.new(extra_hl_sock, grp.inputs["ExtraHighlight"])
+
             if switch_tex_info:
                 img_sw = _load_image_once(switch_tex_info["disk_path"], "sRGB", "CHANNEL_PACKED")
                 tex_sw = nt.nodes.new("ShaderNodeTexImage")
@@ -1398,6 +1743,11 @@ def apply_materials_from_audit(mesh_objs: List[Any], audit_data: Dict[str, Any])
                     "base_color": base_tex_info["name"] if base_tex_info else None,
                     "normal": normal_tex_info["name"] if normal_tex_info else None,
                     "hair_mask": hair_mask_tex_info["name"] if hair_mask_tex_info else None,
+                    "ramp_lut": ramp_tex_info["name"] if ramp_wired else None,
+                    "type_mask": type_mask_tex_info["name"] if tex_tm is not None else None,
+                    "hair_flow": hair_flow_tex_info["name"] if hair_flow_wired else None,
+                    "sparkle_noise": noise_tex_info["name"] if sparkle_wired else None,
+                    "face_sdf": sdf_tex_info["name"] if face_sdf_wired else None,
                     "fur_mask": fur_typemask_info["name"] if fur_typemask_info else None,
                     "fur_card_atlas": fur_card_tex_info["name"] if fur_card_tex_info else None,
                     "alpha_clip_enabled": effective_alpha_enabled,
