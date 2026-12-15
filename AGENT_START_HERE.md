@@ -1,7 +1,7 @@
 # AGENT_START_HERE — [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与交接管线操作规程 (SOP)
 
 > **适用对象**：任意具备终端执行与文件读写能力的 AI Agent（Antigravity、Claude Code、Cursor、Windsurf、Codex、本地开源 Agent 等）。
-> **项目名称**：`ww-auto-model-extractor-skill` (`v0.2.0` · 独立包体 / 标准 Skill 双形态)
+> **项目名称**：`ww-auto-model-extractor-skill` (`v0.2.1` · 独立包体 / 标准 Skill 双形态)
 > **非官方与范围声明**：本项目为**非官方第三方技术研究工具**（与广州库洛科技有限公司 Kuro Games 无任何官方关联），专注于本机合法《鸣潮》正式服已实装角色的**贴图三级审计、Blender 风格化卡渲与动作表情展示、多门禁确定性核验及标准化 UE 交接包生成**。**不要求宿主机安装 Unreal Engine**，**本插件本身不提供也不代为联网搜索密钥**（未准备时可先关闭本插件另开会话执行或手动寻找；检索到本机已有本地配置时自动关联直接使用）。
 
 ---

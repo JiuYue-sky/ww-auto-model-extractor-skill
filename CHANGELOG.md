@@ -5,6 +5,26 @@
 
 ---
 
+## [0.2.1] - 2026-12-15
+
+### 中文更新说明（双仓 `v0.2.1` 同源同步、动态版本 UA 与自检规则升级）
+- **与独立 DSH 插件仓（`dsh-ww-auto-model-extractor v0.2.1`）保持核心同源同步**：
+  - 同步升级共享引擎版本号至 `0.2.1`（`core/version.py`、`PIPELINE_MANIFEST.json`、`SKILL.md`、`AGENT_START_HERE.md`、`README.md` 与 `docs/` 全套指引）；
+  - `core/env_bootstrap.py` 的 HTTP `User-Agent` 改为从 `CORE_VERSION` 动态生成，避免后续发版时版本标识脱节；
+  - 共享自检引擎 `core/self_audit.py` 与 `tests/test_pipeline_suite.py` 同步强化对 DSH `0.3.0` / Cordis `4.2` 清单、双语 `meta.detail` 与已移除 API 的校验规则及回归单测（Python 单测总计 **31 项** 全绿）。
+- **双仓文档与升级指引同步**：
+  - 同步更新 `docs/USER_GUIDE_AND_NOTICES.md` 与 `docs/UPDATING_AND_RELEASE_GUIDE.md`，补充关联 DSH 插件版对 `0.3.0-rc.2+`（Cordis 4.2 / Node `24.22.3+`）的适配与更新说明。
+
+### English Release Notes (Dual-Repo `v0.2.1` Core Parity, Dynamic `User-Agent` & Self-Audit Hardening)
+- **Core Parity with Companion DSH Plugin (`dsh-ww-auto-model-extractor v0.2.1`)**:
+  - Bumped shared core and manifest versions to `0.2.1` across `core/version.py`, `PIPELINE_MANIFEST.json`, `SKILL.md`, `AGENT_START_HERE.md`, `README.md`, and `docs/`.
+  - Updated `core/env_bootstrap.py` to derive its HTTP `User-Agent` dynamically from `CORE_VERSION`.
+  - Synced upgraded `core/self_audit.py` and `tests/test_pipeline_suite.py` (31 Python unit tests passing) with DSH `0.3.0` / Cordis `4.2` manifest, `meta.detail`, and removed-API checks.
+- **Documentation Sync**:
+  - Updated `docs/USER_GUIDE_AND_NOTICES.md` and `docs/UPDATING_AND_RELEASE_GUIDE.md` for `v0.2.1` release artifacts and companion DSH `0.3.0-rc.2+` compatibility notes.
+
+---
+
 ## [0.2.0] - 2026-12-02
 
 ### 中文更新说明（贴图非预乘像素审计根因修复、卡渲 LUT/遮罩全接入与密钥原子校验加固）

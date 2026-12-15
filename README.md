@@ -2,7 +2,7 @@
 
 **面向本机合法《鸣潮》（Wuthering Waves）正式服已实装自机角色的风格化贴图审计、隔离 Blender 沙盒卡渲与动作表情展示及标准化 UE 交接包工作流（通用 Agent 包体 + 标准 `SKILL.md` 双形态）**
 
-![Version](https://img.shields.io/badge/version-v0.2.0-blue)
+![Version](https://img.shields.io/badge/version-v0.2.1-blue)
 ![Unofficial](https://img.shields.io/badge/status-Unofficial_Research_Tool-orange)
 ![License](https://img.shields.io/badge/license-MIT_(Original_Code)-green)
 ![Platform](https://img.shields.io/badge/platform-Windows_10%2F11_x64-0078D6)
@@ -32,7 +32,7 @@
 | 独立发布项目 | 发布渠道 | 适用客户端 | 说明 |
 | :--- | :--- | :--- | :--- |
 | **本仓库（Skill / 通用包体版）**<br>`ww-auto-model-extractor-skill` | **仅 GitHub 独立仓库**（Release `.zip`） | **Antigravity / Claude Code / Cursor / Codex / Windsurf** 或命令行 | 含根目录 `SKILL.md`、`AGENT_START_HERE.md` 与 `orchestrator.py`，**不上架 DSH 插件市场** |
-| **DSH 专用插件版（另一独立仓库）**<br>`dsh-ww-auto-model-extractor` | **GitHub 独立仓库 + DSH 插件市场** | **DeepSeek Harness (DSH)** 桌面端 / Web / CLI 专用 | 内置 Cordis 4 `package.json` / `lib/index.js` 工具注册；与本仓库同源，请勿混装 |
+| **DSH 专用插件版（另一独立仓库）**<br>`dsh-ww-auto-model-extractor` | **GitHub 独立仓库 + DSH 插件市场** | **DeepSeek Harness (DSH)** 桌面端 / Web / CLI 专用 | 内置 Cordis 4.2（实测适配 DSH `0.3.0-rc.2+`）`package.json` / `lib/index.js` 工具与 Schemastery `Config` 注册；与本仓库同源，请勿混装 |
 
 ---
 

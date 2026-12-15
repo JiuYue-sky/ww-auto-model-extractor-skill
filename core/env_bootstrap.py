@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .aes_resolver import INVALID_KEY_NOTICE_ZH, load_user_key_bundle_file, validate_aes_key_bundle
 from .env_detector import WUTHERING_WAVES_UE_VERSION_INT
+from .version import CORE_VERSION
 
 BLENDER_DOWNLOAD_SPEC = {
     "version": "5.2.3",
@@ -115,7 +116,7 @@ def sha256_file(path: Path) -> str:
 def _download_file(url: str, dest: Path, timeout_s: int = 120) -> Path:
     _validate_https_url(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "ww-auto-model-extractor/0.2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"ww-auto-model-extractor/{CORE_VERSION}"})
     tmp = dest.with_suffix(dest.suffix + ".part")
     with urllib.request.urlopen(req, timeout=timeout_s) as resp, tmp.open("wb") as out:
         shutil.copyfileobj(resp, out, length=1024 * 256)
@@ -125,7 +126,7 @@ def _download_file(url: str, dest: Path, timeout_s: int = 120) -> Path:
 
 def _fetch_text(url: str, timeout_s: int = 30) -> str:
     _validate_https_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": "ww-auto-model-extractor/0.2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": f"ww-auto-model-extractor/{CORE_VERSION}"})
     with urllib.request.urlopen(req, timeout=timeout_s) as resp:
         raw = resp.read(_MAX_TEXT_RESPONSE_BYTES + 1)
         if len(raw) > _MAX_TEXT_RESPONSE_BYTES:

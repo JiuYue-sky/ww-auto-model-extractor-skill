@@ -1206,6 +1206,52 @@ class TestSecurityAndPrivacyHardening(unittest.TestCase):
         self.assertIsNotNone(LEAKED_SECRET_TOKEN_RE.search("-----BEGIN PRIVATE KEY-----"))
         self.assertIsNotNone(BANNED_COMPLIANCE_TOKENS_RE.search("https://example.com/wuwa-keys/keys.json"))
 
+    def test_self_audit_dsh_030_peer_detail_and_removed_api_checks(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            (p / "core").mkdir()
+            (p / "core" / "__init__.py").write_text("", encoding="utf-8")
+            (p / "lib").mkdir()
+            (p / "lib" / "index.js").write_text(
+                'export const inject = ["tools"];\nexport function apply(ctx) { void ctx.root; }\n',
+                encoding="utf-8",
+            )
+            (p / "locale").mkdir()
+            (p / "locale" / "en.json").write_text(
+                json.dumps({"meta": {"title": "T", "description": "D", "detail": "docs/MISSING.md"}}),
+                encoding="utf-8",
+            )
+            (p / "locale" / "zh.json").write_text(
+                json.dumps({"meta": {"title": "中文标题", "description": "中文说明", "detail": "README.md"}}),
+                encoding="utf-8",
+            )
+            (p / "package.json").write_text(
+                json.dumps(
+                    {
+                        "name": "dsh-test",
+                        "description": "中文简介",
+                        "main": "./lib/index.js",
+                        "icon": "./icon.png",
+                        "engines": {"dsh": ">=0.2.1-rc.2 <0.2.2 || >=0.3.0-0 <1.0.0"},
+                        "peerDependencies": {
+                            "@deepseek-ai/dsh-tools": ">=0.2.2-0 <1.0.0",
+                            "@deepseek-ai/dsh-skill": ">=0.2.2-0 <1.0.0",
+                        },
+                        "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (p / "cordis.patch.yml").write_text("[]\n", encoding="utf-8")
+            (p / "icon.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+            (p / "README.md").write_text("免责 非官方 测试服 商业 交易 Kuro Games ww_action_sync.py D1–D4\n", encoding="utf-8")
+            res = run_package_self_audit(p, check_binary=False)
+            self.assertEqual(res["status"], "FAIL")
+            failed = {c["check"] for c in res["checks"] if not c["ok"]}
+            self.assertIn("dsh_package_json_spec", failed)
+            self.assertIn("dsh_locale_zh_en_spec", failed)
+            self.assertIn("dsh_cordis4_plugin_contract", failed)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

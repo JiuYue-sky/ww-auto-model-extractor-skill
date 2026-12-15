@@ -171,12 +171,23 @@ def run_package_self_audit(project_root: Path, *, check_binary: bool = True) -> 
             main_rel = pkg.get("main")
             main_ok = bool(main_rel and (project_root / main_rel).is_file())
             engines_dsh = pkg.get("engines", {}).get("dsh", "")
-            engines_future_ok = bool(engines_dsh and engines_dsh.startswith(">=") and "<0.4.0" not in engines_dsh)
+            engines_future_ok = bool(
+                engines_dsh
+                and engines_dsh.startswith(">=")
+                and "<0.4.0" not in engines_dsh
+                and ">=0.3.0-0" in engines_dsh
+            )
+            peers = pkg.get("peerDependencies", {}) if isinstance(pkg.get("peerDependencies"), dict) else {}
+            peer_030_issues: List[str] = []
+            for peer_name in ("@deepseek-ai/dsh-tools", "@deepseek-ai/dsh-skill"):
+                if peer_name in peers and ">=0.3.0-0" not in str(peers.get(peer_name, "")):
+                    peer_030_issues.append(f"{peer_name} missing >=0.3.0-0")
             desc_zh_ok = bool(re.search(r"[\u4e00-\u9fff]", str(pkg.get("description", ""))))
+            icon_bytes = icon_path.stat().st_size if icon_path and icon_path.is_file() else 0
             _record(
                 "dsh_package_json_spec",
-                bool(patch_ok and icon_ok and main_ok and engines_future_ok and desc_zh_ok),
-                f"patch_ok={patch_ok}, icon_ok={icon_ok} ({icon_path.stat().st_size if icon_path and icon_path.is_file() else 0}B <= 256KiB), main_ok={main_ok}, engines.dsh={engines_dsh} (future_ok={engines_future_ok}), desc_zh={desc_zh_ok}",
+                bool(patch_ok and icon_ok and main_ok and engines_future_ok and desc_zh_ok and not peer_030_issues),
+                f"patch_ok={patch_ok}, icon_ok={icon_ok} ({icon_bytes}B <= 256KiB, market_inline_32KiB={icon_bytes <= 32 * 1024}), main_ok={main_ok}, engines.dsh={engines_dsh} (future_ok={engines_future_ok}), peer_030_issues={peer_030_issues}, desc_zh={desc_zh_ok}",
             )
         except Exception as exc:
             _record("dsh_package_json_spec", False, f"Invalid package.json: {exc}")
@@ -204,6 +215,36 @@ def run_package_self_audit(project_root: Path, *, check_binary: bool = True) -> 
                         and re.search(r"[\u4e00-\u9fff]", str(m.get("description", "")))
                     ):
                         loc_issues.append(f"{lf.name}: meta.title and meta.description must be Chinese")
+                    detail_rel = m.get("detail")
+                    if detail_rel is not None:
+                        if (
+                            not isinstance(detail_rel, str)
+                            or not detail_rel.strip()
+                            or "\\" in detail_rel
+                            or ".." in detail_rel.split("/")
+                            or not detail_rel.lower().endswith((".md", ".markdown"))
+                        ):
+                            loc_issues.append(f"{lf.name}: invalid meta.detail path ({detail_rel!r})")
+                        else:
+                            detail_path = (project_root / Path(*detail_rel.split("/"))).resolve()
+                            try:
+                                detail_path.relative_to(project_root)
+                                inside_pkg = True
+                            except ValueError:
+                                inside_pkg = False
+                            if not inside_pkg or not detail_path.is_file():
+                                loc_issues.append(f"{lf.name}: meta.detail target missing ({detail_rel})")
+                            elif detail_path.stat().st_size > 1024 * 1024:
+                                loc_issues.append(f"{lf.name}: meta.detail target exceeds 1 MiB ({detail_rel})")
+                            else:
+                                dtxt = detail_path.read_text(encoding="utf-8", errors="replace")
+                                dead_dlinks = re.findall(
+                                    r"\[[^\]]+\]\(((?!https?://|#|mailto:)[^)]+\.md(?:#[^)]*)?)\)",
+                                    dtxt,
+                                    flags=re.IGNORECASE,
+                                )
+                                if dead_dlinks:
+                                    loc_issues.append(f"{lf.name}: meta.detail ({detail_rel}) has dead relative .md links: {dead_dlinks}")
                 except Exception as exc:
                     loc_issues.append(f"{lf.name}: invalid JSON ({exc})")
         _record("dsh_locale_zh_en_spec", len(loc_issues) == 0, f"issues={loc_issues}" if loc_issues else "locale/en.json + locale/zh.json valid for DSH")
@@ -238,11 +279,12 @@ def run_package_self_audit(project_root: Path, *, check_binary: bool = True) -> 
             has_bad_optional_inject = bool(re.search(r"export\s+const\s+inject\s*=\s*\{", idx_src))
             has_async_apply = bool(re.search(r"export\s+async\s+function\s+apply\b", idx_src))
             has_tools_inject = bool(re.search(r'export\s+const\s+inject\s*=\s*\[[^\]]*"tools"', idx_src))
-            cordis4_ok = (not has_bad_optional_inject) and (not has_async_apply) and has_tools_inject
+            removed_030_apis = [tok for tok in ("ctx.root", "setExecutor(", "dsh-tool-executor-", "dsh-client-runtime") if tok in idx_src]
+            cordis4_ok = (not has_bad_optional_inject) and (not has_async_apply) and has_tools_inject and (not removed_030_apis)
             _record(
                 "dsh_cordis4_plugin_contract",
                 cordis4_ok,
-                f"array_inject_tools={has_tools_inject}, bad_object_inject={has_bad_optional_inject}, async_apply={has_async_apply}",
+                f"array_inject_tools={has_tools_inject}, bad_object_inject={has_bad_optional_inject}, async_apply={has_async_apply}, removed_030_apis={removed_030_apis}",
             )
         if node_exe and idx_js.is_file():
             nres = subprocess.run([node_exe, "--check", str(idx_js)], capture_output=True, text=True, timeout=15)

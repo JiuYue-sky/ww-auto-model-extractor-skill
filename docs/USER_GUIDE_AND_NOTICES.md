@@ -1,4 +1,4 @@
-# [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与交接管线 — 使用指南与注意事项 (`v0.2.0`)
+# [非官方]《鸣潮》（Wuthering Waves）角色风格化 Blender 动作展示与交接管线 — 使用指南与注意事项 (`v0.2.1`)
 
 > 本文档同时适用于两个**底层同源、在 GitHub 分开独立发布**的非官方开源项目：
 > - **通用包体 / 标准 Skill 版**（`ww-auto-model-extractor-skill`）— **仅发布于 GitHub 独立仓库**
@@ -31,7 +31,7 @@
 ## 二、双版本安装与快速使用方式（请勿混装）
 
 ### 方式 A / B：通用包体 / 标准 `Skill` 版（`ww-auto-model-extractor-skill`）
-1. 从 GitHub Releases 下载并解压 `ww-auto-model-extractor-skill-v0.2.0.zip`，可放入 Agent 客户端的 `skills/` 目录自动唤醒，或直接在终端运行：
+1. 从 GitHub Releases 下载并解压 `ww-auto-model-extractor-skill-v0.2.1.zip`，可放入 Agent 客户端的 `skills/` 目录自动唤醒，或直接在终端运行：
 
 ```bash
 # 0. 包体合规自检 + 宿主机环境与本地 FModel 关联门禁（强制第一步）
@@ -49,7 +49,7 @@ python orchestrator.py --auto --character "今汐" --work-dir "D:\WW_Outputs"
 ```
 
 ### 方式 C：DeepSeek Harness (DSH) 插件版（`dsh-ww-auto-model-extractor`）
-1. 在 DSH 插件市场或通过 GitHub Release `.tgz` 安装（升级步骤详见 [`UPDATING_AND_RELEASE_GUIDE.md`](UPDATING_AND_RELEASE_GUIDE.md)）。
+1. 在 DSH 插件市场或通过 GitHub Release `.tgz` 安装（支持 DSH `0.2.1-rc.2 ~ 0.3.0-rc.2+` / Cordis `4.2`，升级步骤详见 [`UPDATING_AND_RELEASE_GUIDE.md`](UPDATING_AND_RELEASE_GUIDE.md)）。
 2. 在对话中说明需展示的正式服角色（如本地密钥文件不在默认 FModel 配置中，可一并告知本地 `keys.json` 路径及外部 `work_dir`），插件会按顺序执行：`dsh_ww_preflight_check` → `dsh_ww_extract_and_showcase` → `dsh_ww_verify_delivery`。
 
 ---
